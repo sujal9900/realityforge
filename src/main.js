@@ -30,7 +30,7 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3));
 // A Mesh = geometry (shape) + material (how the surface looks). Units are metres: 0.1 = 10 cm.
 const cube = new THREE.Mesh(
   new THREE.BoxGeometry(0.1, 0.1, 0.1),
-  new THREE.MeshStandardMaterial({ color: 0x2b8cff })
+  new THREE.MeshStandardMaterial({ color: #cd1a1a })
 );
 cube.visible = false;   // hidden until we know where the phone is
 scene.add(cube);
