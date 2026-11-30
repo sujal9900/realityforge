@@ -160,15 +160,24 @@ async function webgpuCheck() {
 
 // ---------- Step 2: camera via getUserMedia ----------
 async function cameraCheck() {
-  say('Requesting camera… accept the permission prompt.');
   if (!navigator.mediaDevices?.getUserMedia) { set('getUserMedia camera', 'no', 'API missing'); say(''); return; }
+  const timeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} timed out after ${ms / 1000} s`)), ms))]);
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    if (navigator.permissions?.query) {
+      try { const p = await navigator.permissions.query({ name: 'camera' }); set('Camera permission state', 'info', p.state); } catch {}
+    }
+    say('Stage 1/3: waiting for camera permission. Look for a prompt at the bottom of the screen and tap Allow.');
+    const stream = await timeout(navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }), 20000, 'Permission / camera start');
     const track = stream.getVideoTracks()[0];
     const s = track.getSettings();
+    say('Stage 2/3: starting video preview…');
     const video = document.createElement('video');
-    video.muted = true; video.playsInline = true; video.srcObject = stream;
-    await video.play();
+    video.muted = true; video.playsInline = true; video.autoplay = true; video.srcObject = stream;
+    video.style.cssText = 'width:240px;border-radius:8px;margin-top:8px;display:block';
+    statusEl.after(video);
+    await timeout(new Promise(r => { if (video.readyState >= 2) r(); else video.onloadeddata = r; }), 10000, 'Video start');
+    try { await video.play(); } catch {}
+    say('Stage 3/3: reading pixels…');
     await new Promise(r => setTimeout(r, 500));
     const c = document.createElement('canvas');
     c.width = video.videoWidth; c.height = video.videoHeight;
@@ -181,6 +190,7 @@ async function cameraCheck() {
     const devices = await navigator.mediaDevices.enumerateDevices();
     set('Video devices', 'info', devices.filter(d => d.kind === 'videoinput').map(d => d.label || '(unnamed)').join(' | '));
     stream.getTracks().forEach(t => t.stop());
+    video.remove();
     say('Step 2 done.');
   } catch (e) { set('getUserMedia camera', 'no', `${e.name}: ${e.message}`); say(''); }
 }
