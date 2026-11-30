@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RealityForge</title>
+
+  <!-- Import map: tells the browser where "three" lives, so our code can write
+       import * as THREE from 'three'; without any build tools. -->
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  </script>
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #111418; color: #e8eaed; font: 16px/1.5 system-ui, sans-serif; }
+    canvas { display: block; }
+    /* The overlay stays visible during AR (WebXR "dom-overlay" feature). */
+    #overlay { position: fixed; inset: 0; pointer-events: none; }
+    #status { position: absolute; top: 16px; left: 16px; right: 16px; padding: 10px 12px;
+              border-radius: 8px; background: rgba(0,0,0,.6); }
+    #overlay button { pointer-events: auto; position: absolute; bottom: 32px; left: 50%;
+                      transform: translateX(-50%); font: inherit; padding: 14px 28px;
+                      border: 0; border-radius: 10px; background: #2b5cff; color: #fff; }
+    #overlay button:disabled { opacity: .4; }
+  </style>
+</head>
+<body>
+  <div id="overlay">
+    <div id="status">Loading…</div>
+    <button id="startBtn" disabled>Start AR</button>
+    <button id="stopBtn" hidden>Stop AR</button>
+  </div>
+
+  <!-- type="module" lets main.js use import/export. -->
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
