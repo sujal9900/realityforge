@@ -27,12 +27,12 @@
 <body>
 <main>
   <h1>RealityForge: Phase 0 capability check</h1>
-  <p>Open this page in the headset's browser. Run step 1, then 2, then 3. In step 3, look at a table or desk and move your head slowly for about 10 seconds. Then copy the report.</p>
+  <p>Open this page in Chrome from its https:// address (not a downloaded file). Run step 1, then 2, then 3. In step 3, sweep the phone slowly over a desk or floor in good light; the live readout shows what it detects. Then copy the report.</p>
 
   <div class="buttons">
     <button id="btnBasic" class="primary">1. Browser + WebGPU checks</button>
     <button id="btnCam">2. Camera test (getUserMedia)</button>
-    <button id="btnXR" disabled>3. Start AR test (10 s)</button>
+    <button id="btnXR" disabled>3. Start AR test (30 s)</button>
     <button id="btnCopy">Copy report</button>
   </div>
   <div id="status"></div>
@@ -44,6 +44,16 @@
 
   <textarea id="report" readonly placeholder="Report appears here"></textarea>
 </main>
+
+<div id="overlay" style="display:none">
+  <div id="live">Starting…</div>
+  <button id="btnStop">Stop test</button>
+</div>
+<style>
+  #overlay { position:fixed; inset:0; background:transparent; pointer-events:none; }
+  #live { position:absolute; top:16px; left:16px; right:16px; padding:10px 12px; border-radius:8px; background:rgba(0,0,0,.65); color:#fff; font:14px/1.4 system-ui, sans-serif; white-space:pre-line; }
+  #btnStop { position:absolute; bottom:24px; left:50%; transform:translateX(-50%); pointer-events:auto; }
+</style>
 
 <script type="module">
 const rows = document.getElementById('rows');
@@ -199,14 +209,19 @@ async function cameraCheck() {
 async function xrCheck() {
   const wanted = ['local-floor', 'hit-test', 'plane-detection', 'mesh-detection', 'anchors',
                   'depth-sensing', 'hand-tracking', 'camera-access', 'light-estimation'];
-  const base = { optionalFeatures: wanted,
+  const overlay = document.getElementById('overlay');
+  const live = document.getElementById('live');
+  overlay.style.display = 'block';
+  const base = { optionalFeatures: [...wanted, 'dom-overlay'], domOverlay: { root: overlay },
                  depthSensing: { usagePreference: ['cpu-optimized', 'gpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] } };
   let session;
   try { session = await navigator.xr.requestSession('immersive-ar', base); }
   catch (e) {
-    try { session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['local-floor', 'hit-test', 'plane-detection', 'camera-access', 'hand-tracking'] }); }
-    catch (e2) { set('AR session start', 'no', `${e2.name}: ${e2.message}`); return; }
+    try { session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['local-floor', 'hit-test', 'plane-detection', 'camera-access', 'dom-overlay'], domOverlay: { root: overlay } }); }
+    catch (e2) { overlay.style.display = 'none'; set('AR session start', 'no', `${e2.name}: ${e2.message}`); return; }
   }
+  document.getElementById('btnStop').onclick = () => session.end();
+  session.addEventListener('end', () => { overlay.style.display = 'none'; }, { once: true });
   set('AR session start', 'yes', 'Started');
   say('In AR: look at a desk/table and move your head slowly…');
 
@@ -285,16 +300,25 @@ async function xrCheck() {
         }
       }
 
-      if (time - st.t0 > 10000) { session.end(); return; }
+      st.last = time;
+      if (st.frames % 10 === 0) {
+        const left = Math.max(0, 30 - (time - st.t0) / 1000).toFixed(0);
+        live.textContent =
+          `Move the phone slowly over a textured desk or floor (${left} s left)\n` +
+          `Planes: ${st.maxPlanes} (${st.horizPlanes} horizontal)   Hit-test hits: ${st.hits}\n` +
+          `Camera image: ${st.cam ? st.cam + ', ' + (st.camPixels || '') : 'not yet'}   Depth: ${st.depth || 'not yet'}`;
+      }
+      if (time - st.t0 > 30000) { session.end(); return; }
       session.requestAnimationFrame(onFrame);
     };
     session.addEventListener('end', resolve, { once: true });
     session.requestAnimationFrame(onFrame);
   });
 
-  set('XR frame rate (empty scene)', 'info', `${st.frames} frames in ~10 s ≈ ${(st.frames / 10).toFixed(0)} fps`);
+  const secs = Math.max(0.001, ((st.last || 0) - st.t0) / 1000);
+  set('XR frame rate (empty scene)', 'info', `${st.frames} frames in ${secs.toFixed(1)} s ≈ ${(st.frames / secs).toFixed(0)} fps`);
   set('Plane detection', st.maxPlanes ? 'yes' : 'no',
-      st.planeError ? st.planeError : `max ${st.maxPlanes} planes (${st.horizPlanes} horizontal)${st.maxPlanes ? '' : '. On Quest, run Space Setup first'}`);
+      st.planeError ? st.planeError : `max ${st.maxPlanes} planes (${st.horizPlanes} horizontal)${st.maxPlanes ? '' : '. Needs more movement, light and surface texture'}`);
   set('Mesh detection', st.maxMeshes ? 'yes' : 'no', `max ${st.maxMeshes} meshes`);
   set('Hit test', st.hits ? 'yes' : 'no', `hits on ${st.hits} of ${st.frames} frames`);
   set('Raw camera image inside XR', st.cam ? (st.camPixels === 'readable' ? 'yes' : 'partial') : 'no',
