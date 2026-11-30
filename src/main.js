@@ -29,8 +29,8 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3));
 // ---------- 3. The cube ----------
 // A Mesh = geometry (shape) + material (how the surface looks). Units are metres: 0.1 = 10 cm.
 const cube = new THREE.Mesh(
-  new THREE.BoxGeometry(0.1, 0.1, 0.1),
-  new THREE.MeshStandardMaterial({ color: #cd1a1a })
+  new THREE.BoxGeometry(0.05, 0.05, 0.05),
+  new THREE.MeshStandardMaterial({ color: 0xff0000 })
 );
 cube.visible = false;   // hidden until we know where the phone is
 scene.add(cube);
@@ -72,7 +72,7 @@ renderer.setAnimationLoop((time, frame) => {
   renderer.render(scene, camera);
 });
 
-// Uses the phone's pose (position + orientation) to put the cube 0.5 m in front of it.
+// Uses the phone's pose (position + orientation) to put the cube 1 m in front of it.
 function placeCubeInFrontOfViewer(frame) {
   const refSpace = renderer.xr.getReferenceSpace();   // our 'local-floor' coordinate system
   const pose = frame.getViewerPose(refSpace);         // where is the phone right now?
@@ -87,7 +87,8 @@ function placeCubeInFrontOfViewer(frame) {
     .applyQuaternion(new THREE.Quaternion(o.x, o.y, o.z, o.w));
 
   // cube position = phone position + 0.5 × forward
-  cube.position.set(p.x, p.y, p.z).addScaledVector(forward, 0.5);
+  cube.position.set(p.x, p.y, p.z).addScaledVector(forward, 1.0);
+  cube.position.y = 0.025;
   cube.visible = true;
   cubePlaced = true;
 }
