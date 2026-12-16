@@ -10,10 +10,11 @@ const overlay  = document.getElementById('overlay');
 const statusEl = document.getElementById('status');
 const startBtn = document.getElementById('startBtn');
 const stopBtn  = document.getElementById('stopBtn');
+const clearBtn = document.getElementById('clearBtn');
 
 // A tap on a button should NOT also count as a tap on the world behind it.
 // 'beforexrselect' fires before the XR 'select' event; preventDefault cancels the XR tap.
-for (const btn of [startBtn, stopBtn]) {
+for (const btn of [startBtn, stopBtn, clearBtn]) {
   btn.addEventListener('beforexrselect', (e) => e.preventDefault());
 }
 
@@ -44,6 +45,19 @@ function makeCube() {
   return cube;
 }
 
+// Remove every cube: delete its anchor, take it out of the scene, free its GPU memory.
+function clearCubes() {
+  for (const obj of placedCubes) {
+    obj.remove();                                // delete the anchor
+    scene.remove(obj.group);                     // take it out of the scene
+    const mesh = obj.group.children[0];
+    mesh.geometry.dispose();                     // free GPU buffers
+    mesh.material.dispose();
+  }
+  placedCubes.length = 0;                        // empty the list
+  planes.select(null);                           // un-highlight the plane
+}
+
 // ---------- 4. Plane tracking ----------
 const planes = new PlaneTracker(scene);
 
@@ -59,14 +73,14 @@ startBtn.onclick = async () => {
 
     startBtn.hidden = true;
     stopBtn.hidden = false;
+    clearBtn.hidden = false;
     statusEl.textContent = 'Move the phone slowly over the desk or floor until outlines appear.';
 
     session.addEventListener('end', () => {
       startBtn.hidden = false;
       stopBtn.hidden = true;
-      for (const obj of placedCubes) obj.remove();   // delete every anchor
-      placedCubes.length = 0;                          // empty the list
-      planes.select(null);
+      clearBtn.hidden = true;
+      clearCubes();
       statusEl.textContent = 'AR ended. Tap Start AR to try again.';
     });
   } catch (err) {
@@ -74,6 +88,10 @@ startBtn.onclick = async () => {
   }
 };
 stopBtn.onclick = () => renderer.xr.getSession()?.end();
+clearBtn.onclick = () => {
+  clearCubes();
+  statusEl.textContent = 'Cleared. Tap inside an outline to place a cube.';
+};
 
 // ---------- 6. Handling a tap ----------
 async function onTap(event) {
