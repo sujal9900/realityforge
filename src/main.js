@@ -1,53 +1,57 @@
-// main.js — the entry point. Sets up Three.js, starts AR, and runs the frame loop.
+// main.js — the entry point. Sets up Three.js, starts AR, tracks planes, and handles taps.
 import * as THREE from 'three';
 import { isARSupported, startARSession } from './xr/session.js';
+import { PlaneTracker } from './xr/planes.js';
+import { pickPlane } from './xr/select.js';
 
-// ---------- 1. Grab the HTML elements ----------
+// ---------- 1. HTML elements ----------
 const overlay  = document.getElementById('overlay');
 const statusEl = document.getElementById('status');
 const startBtn = document.getElementById('startBtn');
 const stopBtn  = document.getElementById('stopBtn');
 
-// ---------- 2. Three.js basics: renderer, scene, camera ----------
-// Renderer = draws the scene into a <canvas> using WebGL.
-// alpha: true = transparent background, so the real camera image shows through in AR.
+// A tap on a button should NOT also count as a tap on the world behind it.
+// 'beforexrselect' fires before the XR 'select' event; preventDefault cancels the XR tap.
+for (const btn of [startBtn, stopBtn]) {
+  btn.addEventListener('beforexrselect', (e) => e.preventDefault());
+}
+
+// ---------- 2. Three.js basics ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.xr.enabled = true;                       // let Three.js drive WebXR rendering
-document.body.appendChild(renderer.domElement);   // put the canvas on the page
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
 
-// Scene = the container for everything we draw.
 const scene = new THREE.Scene();
-
-// Camera = our viewpoint. In AR, Three.js replaces it with the phone's real pose every frame.
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
-
-// Light, so the cube is not flat black. Hemisphere light = sky colour from above, ground colour from below.
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3));
 
-// ---------- 3. The cube ----------
-// A Mesh = geometry (shape) + material (how the surface looks). Units are metres: 0.1 = 10 cm.
+// ---------- 3. The cube (now placed by tapping a plane) ----------
+const CUBE_SIZE = 0.1;   // metres
 const cube = new THREE.Mesh(
-  new THREE.BoxGeometry(0.05, 0.05, 0.05),
-  new THREE.MeshStandardMaterial({ color: 0xff0000 })
+  new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE),
+  new THREE.MeshStandardMaterial({ color: 0x2b8cff })
 );
-cube.visible = false;   // hidden until we know where the phone is
+cube.visible = false;
 scene.add(cube);
 
-// ---------- 4. Starting and stopping AR ----------
-let cubePlaced = false;
+// ---------- 4. Plane tracking ----------
+const planes = new PlaneTracker(scene);
 
+// ---------- 5. Start / stop AR ----------
 startBtn.onclick = async () => {
   try {
     const session = await startARSession(overlay);
-    renderer.xr.setReferenceSpaceType('local-floor');  // must match the feature we required
-    await renderer.xr.setSession(session);              // Three.js now renders into the AR view
+    renderer.xr.setReferenceSpaceType('local-floor');
+    await renderer.xr.setSession(session);
 
-    cubePlaced = false;
+    // 'select' fires when the user taps the screen (outside the buttons).
+    session.addEventListener('select', onTap);
+
     startBtn.hidden = true;
     stopBtn.hidden = false;
-    statusEl.textContent = 'AR running. A blue cube will appear 50 cm in front of the phone.';
+    statusEl.textContent = 'Move the phone slowly over the desk or floor until outlines appear.';
 
     session.addEventListener('end', () => {
       startBtn.hidden = false;
@@ -59,48 +63,66 @@ startBtn.onclick = async () => {
     statusEl.textContent = 'Could not start AR: ' + err.message;
   }
 };
-
 stopBtn.onclick = () => renderer.xr.getSession()?.end();
 
-// ---------- 5. The frame loop ----------
-// Runs once per frame (~30 times/s on your phone). In AR, 'frame' is the XRFrame for this moment.
-renderer.setAnimationLoop((time, frame) => {
-  if (frame && !cubePlaced) {
-    placeCubeInFrontOfViewer(frame);
+// ---------- 6. Handling a tap ----------
+function onTap(event) {
+  const refSpace = renderer.xr.getReferenceSpace();
+
+  // For a screen tap, the input source's "target ray" starts at the phone and points
+  // through the tapped pixel. Its pose = ray origin + orientation; the ray points along local -Z.
+  const rayPose = event.frame.getPose(event.inputSource.targetRaySpace, refSpace);
+  if (!rayPose) return;
+
+  const p = rayPose.transform.position;
+  const o = rayPose.transform.orientation;
+  const origin = new THREE.Vector3(p.x, p.y, p.z);
+  const direction = new THREE.Vector3(0, 0, -1)
+    .applyQuaternion(new THREE.Quaternion(o.x, o.y, o.z, o.w));
+
+  const hit = pickPlane(origin, direction, planes.planes);
+  if (!hit) {
+    statusEl.textContent = 'No plane there. Tap inside an outline.';
+    return;
   }
-  cube.rotation.y += 0.01;           // slow spin, so we can see it is 3D
+
+  planes.select(hit.plane);
+
+  // Put the cube ON the plane: start at the hit point and move half a cube along the plane's normal.
+  cube.position.copy(hit.point).addScaledVector(hit.normal, CUBE_SIZE / 2);
+  cube.visible = true;
+
+  statusEl.textContent =
+    `Selected ${hit.plane.orientation} plane, ${hit.distance.toFixed(2)} m away. ` +
+    `Hit at height ${hit.point.y.toFixed(2)} m.`;
+}
+
+// ---------- 7. Frame loop ----------
+let lastStatusUpdate = 0;
+renderer.setAnimationLoop((time, frame) => {
+  if (frame) {
+    planes.update(frame, renderer.xr.getReferenceSpace());
+
+    // Until something is selected, show how many planes we see (twice a second, not every frame).
+    if (!planes.selected && time - lastStatusUpdate > 500) {
+      lastStatusUpdate = time;
+      const c = planes.count();
+      statusEl.textContent = c.total
+        ? `${c.total} plane(s) found (${c.horizontal} horizontal). Tap inside an outline.`
+        : 'Move the phone slowly over the desk or floor until outlines appear.';
+    }
+  }
+  cube.rotation.y += 0.01;
   renderer.render(scene, camera);
 });
 
-// Uses the phone's pose (position + orientation) to put the cube 1 m in front of it.
-function placeCubeInFrontOfViewer(frame) {
-  const refSpace = renderer.xr.getReferenceSpace();   // our 'local-floor' coordinate system
-  const pose = frame.getViewerPose(refSpace);         // where is the phone right now?
-  if (!pose) return;                                   // tracking not ready yet: try next frame
-
-  const p = pose.transform.position;      // {x, y, z} in metres
-  const o = pose.transform.orientation;   // rotation as a quaternion {x, y, z, w}
-
-  // The phone looks down its local -Z axis. Rotate (0, 0, -1) by the phone's orientation
-  // to get "forward" in world coordinates.
-  const forward = new THREE.Vector3(0, 0, -1)
-    .applyQuaternion(new THREE.Quaternion(o.x, o.y, o.z, o.w));
-
-  // cube position = phone position + 0.5 × forward
-  cube.position.set(p.x, p.y, p.z).addScaledVector(forward, 1.0);
-  cube.position.y = 0.025;
-  cube.visible = true;
-  cubePlaced = true;
-}
-
-// ---------- 6. Keep the canvas sized to the window (outside AR) ----------
+// ---------- 8. Resize + support check ----------
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// ---------- 7. On load: check support ----------
 isARSupported().then((ok) => {
   startBtn.disabled = !ok;
   statusEl.textContent = ok
