@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { isARSupported, startARSession } from './xr/session.js';
 import { PlaneTracker } from './xr/planes.js';
 import { pickPlane } from './xr/select.js';
+import { AnchoredObject } from './xr/anchors.js';
 
 // ---------- 1. HTML elements ----------
 const overlay  = document.getElementById('overlay');
@@ -27,14 +28,16 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3));
 
-// ---------- 3. The cube (now placed by tapping a plane) ----------
+// ---------- 3. The cube, pinned to the real world by an anchor ----------
 const CUBE_SIZE = 0.1;   // metres
 const cube = new THREE.Mesh(
   new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE),
   new THREE.MeshStandardMaterial({ color: 0x2b8cff })
 );
-cube.visible = false;
-scene.add(cube);
+// The cube is now a CHILD of the anchor group, so this position is relative to the anchor.
+// The anchor's local +Y is the plane's normal, so "half a cube up" works on desks and walls.
+cube.position.y = CUBE_SIZE / 2;
+const placed = new AnchoredObject(scene, cube);
 
 // ---------- 4. Plane tracking ----------
 const planes = new PlaneTracker(scene);
@@ -56,7 +59,8 @@ startBtn.onclick = async () => {
     session.addEventListener('end', () => {
       startBtn.hidden = false;
       stopBtn.hidden = true;
-      cube.visible = false;
+      placed.remove();
+      planes.select(null);
       statusEl.textContent = 'AR ended. Tap Start AR to try again.';
     });
   } catch (err) {
@@ -66,7 +70,7 @@ startBtn.onclick = async () => {
 stopBtn.onclick = () => renderer.xr.getSession()?.end();
 
 // ---------- 6. Handling a tap ----------
-function onTap(event) {
+async function onTap(event) {
   const refSpace = renderer.xr.getReferenceSpace();
 
   // For a screen tap, the input source's "target ray" starts at the phone and points
@@ -88,20 +92,25 @@ function onTap(event) {
 
   planes.select(hit.plane);
 
-  // Put the cube ON the plane: start at the hit point and move half a cube along the plane's normal.
-  cube.position.copy(hit.point).addScaledVector(hit.normal, CUBE_SIZE / 2);
-  cube.visible = true;
+  // Fallback if anchors are unavailable: plane matrix × "move to the hit point inside the plane".
+  const planeMatrix = planes.planes.get(hit.plane).matrix;
+  const fallback = planeMatrix.clone()
+    .multiply(new THREE.Matrix4().makeTranslation(hit.local.x, 0, hit.local.z));
+
+  const anchored = await placed.placeOnPlane(event.frame, hit.plane, hit.local, fallback);
 
   statusEl.textContent =
     `Selected ${hit.plane.orientation} plane, ${hit.distance.toFixed(2)} m away. ` +
-    `Hit at height ${hit.point.y.toFixed(2)} m.`;
+    (anchored ? 'Cube is anchored.' : 'Anchors unavailable: cube placed at a fixed position.');
 }
 
 // ---------- 7. Frame loop ----------
 let lastStatusUpdate = 0;
 renderer.setAnimationLoop((time, frame) => {
   if (frame) {
-    planes.update(frame, renderer.xr.getReferenceSpace());
+    const refSpace = renderer.xr.getReferenceSpace();
+    planes.update(frame, refSpace);
+    placed.update(frame, refSpace);   // move the cube to wherever its anchor is now
 
     // Until something is selected, show how many planes we see (twice a second, not every frame).
     if (!planes.selected && time - lastStatusUpdate > 500) {
