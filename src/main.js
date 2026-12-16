@@ -28,16 +28,21 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3));
 
-// ---------- 3. The cube, pinned to the real world by an anchor ----------
-const CUBE_SIZE = 0.1;   // metres
-const cube = new THREE.Mesh(
-  new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE),
-  new THREE.MeshStandardMaterial({ color: 0x2b8cff })
-);
-// The cube is now a CHILD of the anchor group, so this position is relative to the anchor.
-// The anchor's local +Y is the plane's normal, so "half a cube up" works on desks and walls.
-cube.position.y = CUBE_SIZE / 2;
-const placed = new AnchoredObject(scene, cube);
+// ---------- 3. Cubes, each pinned to the real world by its own anchor ----------
+const CUBE_SIZE = 0.1;    // metres
+const placedCubes = [];   // every AnchoredObject we have created
+
+// Each cube needs its OWN mesh: a Three.js object can have only one parent group.
+function makeCube() {
+  const cube = new THREE.Mesh(
+    new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE),
+    new THREE.MeshStandardMaterial({ color: 0x2b8cff })
+  );
+  // The cube is a CHILD of its anchor group, so this position is relative to the anchor.
+  // The anchor's local +Y is the plane's normal, so "half a cube up" works on desks and walls.
+  cube.position.y = CUBE_SIZE / 2;
+  return cube;
+}
 
 // ---------- 4. Plane tracking ----------
 const planes = new PlaneTracker(scene);
@@ -59,7 +64,8 @@ startBtn.onclick = async () => {
     session.addEventListener('end', () => {
       startBtn.hidden = false;
       stopBtn.hidden = true;
-      placed.remove();
+      for (const obj of placedCubes) obj.remove();   // delete every anchor
+      placedCubes.length = 0;                          // empty the list
       planes.select(null);
       statusEl.textContent = 'AR ended. Tap Start AR to try again.';
     });
@@ -97,11 +103,14 @@ async function onTap(event) {
   const fallback = planeMatrix.clone()
     .multiply(new THREE.Matrix4().makeTranslation(hit.local.x, 0, hit.local.z));
 
-  const anchored = await placed.placeOnPlane(event.frame, hit.plane, hit.local, fallback);
+  const obj = new AnchoredObject(scene, makeCube());
+  placedCubes.push(obj);
+  const anchored = await obj.placeOnPlane(event.frame, hit.plane, hit.local, fallback);
 
   statusEl.textContent =
     `Selected ${hit.plane.orientation} plane, ${hit.distance.toFixed(2)} m away. ` +
-    (anchored ? 'Cube is anchored.' : 'Anchors unavailable: cube placed at a fixed position.');
+    `${placedCubes.length} cube(s). ` +
+    (anchored ? 'Anchored.' : 'Anchors unavailable: placed at a fixed position.');
 }
 
 // ---------- 7. Frame loop ----------
@@ -110,7 +119,7 @@ renderer.setAnimationLoop((time, frame) => {
   if (frame) {
     const refSpace = renderer.xr.getReferenceSpace();
     planes.update(frame, refSpace);
-    placed.update(frame, refSpace);   // move the cube to wherever its anchor is now
+    for (const obj of placedCubes) obj.update(frame, refSpace);   // follow each anchor
 
     // Until something is selected, show how many planes we see (twice a second, not every frame).
     if (!planes.selected && time - lastStatusUpdate > 500) {
@@ -121,7 +130,7 @@ renderer.setAnimationLoop((time, frame) => {
         : 'Move the phone slowly over the desk or floor until outlines appear.';
     }
   }
-  cube.rotation.y += 0.01;
+  for (const obj of placedCubes) obj.group.children[0].rotation.y += 0.01;   // spin every cube
   renderer.render(scene, camera);
 });
 
