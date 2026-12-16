@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 
 // origin, direction: THREE.Vector3 in room space. planes: the PlaneTracker's Map.
-// Returns { plane, point (room space), normal (room space), distance } or null.
+// Returns { plane, point (room space), normal (room space), distance, local (plane space) } or null.
 export function pickPlane(origin, direction, planes) {
   let best = null;
   const inv = new THREE.Matrix4();
@@ -34,7 +34,7 @@ export function pickPlane(origin, direction, planes) {
     if (!best || t < best.distance) {
       const point = new THREE.Vector3(hx, 0, hz).applyMatrix4(rec.matrix);             // back to room space
       const normal = new THREE.Vector3(0, 1, 0).transformDirection(rec.matrix);        // plane's "up" in room space
-      best = { plane, point, normal, distance: t };
+      best = { plane, point, normal, distance: t, local: { x: hx, z: hz } };   // local = hit point in plane space
     }
   }
   return best;
